@@ -13,6 +13,7 @@ STOCKFISH_VERSION="18"
 STOCKFISH_ARCHIVE="stockfish-macos-m1-apple-silicon.tar"
 STOCKFISH_URL="https://github.com/official-stockfish/Stockfish/releases/download/sf_18/${STOCKFISH_ARCHIVE}"
 STOCKFISH_SHA256="4d77c4aa3ad9bd1ea8111f2ac5a4620fe7ebf998d6893bf828d49ccd579c8cb0"
+STOCKFISH_BINARY_SHA256="bc0cac905ecdf2147fe22055c733bcd999b1e3f7c399fbaf7fb9055786563590"
 STOCKFISH_DEST="$ENGINE_DIR/stockfish"
 STOCKFISH_MARKER="$ENGINE_DIR/stockfish.source.sha256"
 
@@ -113,7 +114,8 @@ print_plan() {
   echo "Asset fetch plan:"
   echo "  Stockfish archive:"
   echo "    url: $STOCKFISH_URL"
-  echo "    sha256: $STOCKFISH_SHA256"
+  echo "    archive sha256: $STOCKFISH_SHA256"
+  echo "    binary sha256:  $STOCKFISH_BINARY_SHA256"
   echo "    installs: Sources/ChessUI/Resources/Engine/stockfish"
   echo "  Asset files:"
   local entry kind name relative_path url sha
@@ -136,7 +138,8 @@ write_manifest() {
     "version": "$STOCKFISH_VERSION",
     "resourcePath": "Engine/stockfish",
     "sourceArchive": "$STOCKFISH_URL",
-    "sourceArchiveSHA256": "$STOCKFISH_SHA256"
+    "sourceArchiveSHA256": "$STOCKFISH_SHA256",
+    "binarySHA256": "$STOCKFISH_BINARY_SHA256"
   },
   "pieces": {
     "set": "cburnett",
@@ -190,6 +193,7 @@ fetch_stockfish() {
   mkdir -p "$ENGINE_DIR"
   if [[ -f "$STOCKFISH_DEST" && -f "$STOCKFISH_MARKER" ]] &&
      [[ "$(cat "$STOCKFISH_MARKER")" == "$STOCKFISH_SHA256" ]]; then
+    verify_file "$STOCKFISH_DEST" "$STOCKFISH_BINARY_SHA256"
     echo "ok: Stockfish already installed at $STOCKFISH_DEST"
     return
   fi
@@ -215,6 +219,7 @@ fetch_stockfish() {
     exit 1
   fi
 
+  verify_file "$binary" "$STOCKFISH_BINARY_SHA256"
   install -m 755 "$binary" "$STOCKFISH_DEST"
   printf '%s' "$STOCKFISH_SHA256" >"$STOCKFISH_MARKER"
   echo "installed: $STOCKFISH_DEST"
