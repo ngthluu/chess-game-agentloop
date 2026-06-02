@@ -1,1 +1,3 @@
 .agentloop/
+.build/
+.swiftpm/
