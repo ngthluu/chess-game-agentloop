@@ -1,0 +1,22 @@
+{
+  "stockfish": {
+    "version": "18",
+    "resourcePath": "Engine/stockfish",
+    "sourceArchive": "https://github.com/official-stockfish/Stockfish/releases/download/sf_18/stockfish-macos-m1-apple-silicon.tar",
+    "sourceArchiveSHA256": "4d77c4aa3ad9bd1ea8111f2ac5a4620fe7ebf998d6893bf828d49ccd579c8cb0",
+    "binarySHA256": "bc0cac905ecdf2147fe22055c733bcd999b1e3f7c399fbaf7fb9055786563590"
+  },
+  "pieces": {
+    "set": "cburnett",
+    "license": "GPL-2.0-or-later",
+    "basePath": "Pieces/cburnett",
+    "files": ["bB.svg", "bK.svg", "bN.svg", "bP.svg", "bQ.svg", "bR.svg", "wB.svg", "wK.svg", "wN.svg", "wP.svg", "wQ.svg", "wR.svg"]
+  },
+  "sounds": {
+    "set": "lichess-standard",
+    "license": "AGPL-3.0-or-later",
+    "basePath": "Sounds/standard",
+    "move": "move.mp3",
+    "capture": "capture.mp3"
+  }
+}
