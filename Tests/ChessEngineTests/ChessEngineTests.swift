@@ -2,6 +2,8 @@ import XCTest
 @testable import ChessEngine
 
 final class ChessEngineTests: XCTestCase {
+    private let kiwipeteFEN = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+
     func testStartPositionFENRoundTrip() throws {
         let position = try Position(fen: Position.startFEN)
 
@@ -39,5 +41,47 @@ final class ChessEngineTests: XCTestCase {
         XCTAssertEqual(position.enPassantTarget, Square(algebraic: "d6"))
         XCTAssertEqual(position.halfmoveClock, 7)
         XCTAssertEqual(position.fullmoveNumber, 42)
+    }
+
+    func testStartPositionPerftCounts() throws {
+        let position = try Position(fen: Position.startFEN)
+
+        XCTAssertEqual(position.perft(depth: 1), 20)
+        XCTAssertEqual(position.perft(depth: 2), 400)
+        XCTAssertEqual(position.perft(depth: 3), 8_902)
+        XCTAssertEqual(position.perft(depth: 4), 197_281)
+    }
+
+    func testKiwipetePerftCounts() throws {
+        let position = try Position(fen: kiwipeteFEN)
+
+        XCTAssertEqual(position.perft(depth: 1), 48)
+        XCTAssertEqual(position.perft(depth: 2), 2_039)
+        XCTAssertEqual(position.perft(depth: 3), 97_862)
+    }
+
+    func testUCIMoveRoundTrip() throws {
+        let position = try Position(fen: Position.startFEN)
+        let move = try XCTUnwrap(position.move(uci: "e2e4"))
+
+        XCTAssertEqual(move.uci, "e2e4")
+        XCTAssertEqual(position.applying(move).fen, "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")
+    }
+
+    func testUCIPromotionRoundTrip() throws {
+        let position = try Position(fen: "k7/4P3/8/8/8/8/8/4K3 w - - 0 1")
+        let move = try XCTUnwrap(position.move(uci: "e7e8q"))
+
+        XCTAssertEqual(move.uci, "e7e8q")
+        XCTAssertEqual(position.applying(move).piece(at: Square(algebraic: "e8")!), Piece(color: .white, type: .queen))
+    }
+
+    func testSANMoveRoundTrip() throws {
+        let position = try Position(fen: kiwipeteFEN)
+        let move = try XCTUnwrap(position.move(uci: "e1g1"))
+        let san = position.san(for: move)
+
+        XCTAssertEqual(san, "O-O")
+        XCTAssertEqual(position.move(san: san), move)
     }
 }

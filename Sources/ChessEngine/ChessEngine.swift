@@ -142,6 +142,14 @@ public struct Move: Equatable, Hashable, Sendable {
         self.promotion = promotion
         self.flags = flags
     }
+
+    public var uci: String {
+        var result = from.algebraic + to.algebraic
+        if let promotion {
+            result.append(promotion.uciPromotionSymbol)
+        }
+        return result
+    }
 }
 
 public struct CastlingRights: OptionSet, Hashable, Sendable {
@@ -400,5 +408,537 @@ public struct Position: Equatable, Sendable {
         }
 
         return board
+    }
+}
+
+public extension Position {
+    func pseudoLegalMoves() -> [Move] {
+        var moves: [Move] = []
+
+        for index in 0..<64 {
+            let square = Square(index: index)
+            guard let piece = board[square], piece.color == sideToMove else { continue }
+
+            switch piece.type {
+            case .pawn:
+                addPawnMoves(from: square, piece: piece, to: &moves)
+            case .knight:
+                addLeaperMoves(from: square, piece: piece, offsets: Self.knightOffsets, to: &moves)
+            case .bishop:
+                addSlidingMoves(from: square, piece: piece, directions: Self.bishopDirections, to: &moves)
+            case .rook:
+                addSlidingMoves(from: square, piece: piece, directions: Self.rookDirections, to: &moves)
+            case .queen:
+                addSlidingMoves(from: square, piece: piece, directions: Self.queenDirections, to: &moves)
+            case .king:
+                addLeaperMoves(from: square, piece: piece, offsets: Self.kingOffsets, to: &moves)
+                addCastlingMoves(from: square, piece: piece, to: &moves)
+            }
+        }
+
+        return moves
+    }
+
+    func legalMoves() -> [Move] {
+        pseudoLegalMoves().filter { move in
+            !applying(move).isKingInCheck(sideToMove)
+        }
+    }
+
+    func applying(_ move: Move) -> Position {
+        guard let movingPiece = board[move.from] else { return self }
+
+        let capturedPiece = capturedPiece(for: move)
+        let isPawnMove = movingPiece.type == .pawn
+        let isCapture = capturedPiece != nil || isEnPassant(move, movingPiece: movingPiece)
+        let isCastle = movingPiece.type == .king && abs(move.to.file - move.from.file) == 2
+
+        var next = self
+        next.board[move.from] = nil
+
+        if isEnPassant(move, movingPiece: movingPiece) {
+            next.board[Square(file: move.to.file, rank: move.from.rank)] = nil
+        }
+
+        if isCastle {
+            next.moveCastlingRook(forKingMove: move)
+        }
+
+        let placedPiece: Piece
+        if let promotion = move.promotion, movingPiece.type == .pawn {
+            placedPiece = Piece(color: movingPiece.color, type: promotion)
+        } else {
+            placedPiece = movingPiece
+        }
+        next.board[move.to] = placedPiece
+
+        next.castlingRights.removeRights(afterMoving: movingPiece, from: move.from)
+        if let capturedPiece {
+            next.castlingRights.removeRights(afterCapturing: capturedPiece, on: move.to)
+        }
+
+        if isPawnMove && abs(move.to.rank - move.from.rank) == 2 {
+            let skippedRank = (move.from.rank + move.to.rank) / 2
+            next.enPassantTarget = Square(file: move.from.file, rank: skippedRank)
+        } else {
+            next.enPassantTarget = nil
+        }
+
+        next.halfmoveClock = isPawnMove || isCapture ? 0 : halfmoveClock + 1
+        if sideToMove == .black {
+            next.fullmoveNumber += 1
+        }
+        next.sideToMove = sideToMove.opposite
+
+        return next
+    }
+
+    func isKingInCheck(_ color: Color) -> Bool {
+        guard let kingSquare = kingSquare(for: color) else { return false }
+        return isSquare(kingSquare, attackedBy: color.opposite)
+    }
+
+    func perft(depth: Int) -> Int {
+        precondition(depth >= 0, "Perft depth must be non-negative")
+        if depth == 0 { return 1 }
+
+        let moves = legalMoves()
+        if depth == 1 { return moves.count }
+
+        var nodes = 0
+        for move in moves {
+            nodes += applying(move).perft(depth: depth - 1)
+        }
+        return nodes
+    }
+
+    func move(uci: String) -> Move? {
+        guard uci.count == 4 || uci.count == 5 else { return nil }
+        let text = Array(uci.lowercased())
+        guard let from = Square(algebraic: String(text[0...1])),
+              let to = Square(algebraic: String(text[2...3])) else {
+            return nil
+        }
+
+        let promotion: PieceType?
+        if text.count == 5 {
+            promotion = PieceType(uciPromotionSymbol: text[4])
+            guard promotion != nil else { return nil }
+        } else {
+            promotion = nil
+        }
+
+        return legalMoves().first {
+            $0.from == from && $0.to == to && $0.promotion == promotion
+        }
+    }
+
+    func san(for move: Move) -> String {
+        let legalMove = canonicalLegalMove(matching: move) ?? move
+        guard let piece = board[legalMove.from] else { return legalMove.uci }
+
+        let isCastle = piece.type == .king && abs(legalMove.to.file - legalMove.from.file) == 2
+        var result = ""
+
+        if isCastle {
+            result = legalMove.to.file == 6 ? "O-O" : "O-O-O"
+        } else {
+            let isCapture = capturedPiece(for: legalMove) != nil || isEnPassant(legalMove, movingPiece: piece)
+
+            if piece.type == .pawn {
+                if isCapture {
+                    result.append(Self.fileName(legalMove.from.file))
+                }
+            } else {
+                result.append(piece.type.sanSymbol)
+                result.append(disambiguation(for: legalMove, piece: piece))
+            }
+
+            if isCapture {
+                result.append("x")
+            }
+            result.append(legalMove.to.algebraic)
+
+            if let promotion = legalMove.promotion {
+                result.append("=")
+                result.append(promotion.sanSymbol)
+            }
+        }
+
+        let next = applying(legalMove)
+        if next.isKingInCheck(next.sideToMove) {
+            result.append(next.legalMoves().isEmpty ? "#" : "+")
+        }
+
+        return result
+    }
+
+    func move(san: String) -> Move? {
+        let normalized = Self.normalizedSAN(san)
+        return legalMoves().first {
+            Self.normalizedSAN(self.san(for: $0)) == normalized
+        }
+    }
+}
+
+private extension Position {
+    static let knightOffsets = [
+        (1, 2), (2, 1), (2, -1), (1, -2),
+        (-1, -2), (-2, -1), (-2, 1), (-1, 2),
+    ]
+
+    static let kingOffsets = [
+        (0, 1), (1, 1), (1, 0), (1, -1),
+        (0, -1), (-1, -1), (-1, 0), (-1, 1),
+    ]
+
+    static let bishopDirections = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+    static let rookDirections = [(0, 1), (1, 0), (0, -1), (-1, 0)]
+    static let queenDirections = bishopDirections + rookDirections
+
+    func addPawnMoves(from square: Square, piece: Piece, to moves: inout [Move]) {
+        let direction = piece.color == .white ? 1 : -1
+        let startRank = piece.color == .white ? 2 : 7
+        let promotionRank = piece.color == .white ? 8 : 1
+
+        if let oneStep = square.offset(file: 0, rank: direction), board[oneStep] == nil {
+            addPawnAdvance(from: square, to: oneStep, promotionRank: promotionRank, moves: &moves)
+
+            if square.rank == startRank,
+               let twoStep = square.offset(file: 0, rank: direction * 2),
+               board[twoStep] == nil {
+                moves.append(Move(from: square, to: twoStep))
+            }
+        }
+
+        for fileDelta in [-1, 1] {
+            guard let target = square.offset(file: fileDelta, rank: direction) else { continue }
+
+            if let targetPiece = board[target], targetPiece.color != piece.color {
+                addPawnCapture(from: square, to: target, promotionRank: promotionRank, moves: &moves)
+            } else if target == enPassantTarget {
+                moves.append(Move(from: square, to: target, flags: [.capture, .enPassant]))
+            }
+        }
+    }
+
+    func addPawnAdvance(from: Square, to: Square, promotionRank: Int, moves: inout [Move]) {
+        if to.rank == promotionRank {
+            for promotion in PieceType.promotionTypes {
+                moves.append(Move(from: from, to: to, promotion: promotion, flags: [.promotion]))
+            }
+        } else {
+            moves.append(Move(from: from, to: to))
+        }
+    }
+
+    func addPawnCapture(from: Square, to: Square, promotionRank: Int, moves: inout [Move]) {
+        if to.rank == promotionRank {
+            for promotion in PieceType.promotionTypes {
+                moves.append(Move(from: from, to: to, promotion: promotion, flags: [.capture, .promotion]))
+            }
+        } else {
+            moves.append(Move(from: from, to: to, flags: [.capture]))
+        }
+    }
+
+    func addLeaperMoves(from square: Square, piece: Piece, offsets: [(Int, Int)], to moves: inout [Move]) {
+        for offset in offsets {
+            guard let target = square.offset(file: offset.0, rank: offset.1) else { continue }
+            if let targetPiece = board[target] {
+                if targetPiece.color != piece.color {
+                    moves.append(Move(from: square, to: target, flags: [.capture]))
+                }
+            } else {
+                moves.append(Move(from: square, to: target))
+            }
+        }
+    }
+
+    func addSlidingMoves(from square: Square, piece: Piece, directions: [(Int, Int)], to moves: inout [Move]) {
+        for direction in directions {
+            var current = square
+            while let target = current.offset(file: direction.0, rank: direction.1) {
+                if let targetPiece = board[target] {
+                    if targetPiece.color != piece.color {
+                        moves.append(Move(from: square, to: target, flags: [.capture]))
+                    }
+                    break
+                }
+
+                moves.append(Move(from: square, to: target))
+                current = target
+            }
+        }
+    }
+
+    func addCastlingMoves(from square: Square, piece: Piece, to moves: inout [Move]) {
+        guard piece.type == .king, !isKingInCheck(piece.color) else { return }
+
+        switch piece.color {
+        case .white:
+            guard square == Square(file: 4, rank: 1) else { return }
+            if canCastle(
+                color: .white,
+                right: .whiteKingSide,
+                rookSquare: Square(file: 7, rank: 1),
+                emptySquares: [Square(file: 5, rank: 1), Square(file: 6, rank: 1)],
+                safeSquares: [Square(file: 5, rank: 1), Square(file: 6, rank: 1)]
+            ) {
+                moves.append(Move(from: square, to: Square(file: 6, rank: 1), flags: [.castleKingSide]))
+            }
+            if canCastle(
+                color: .white,
+                right: .whiteQueenSide,
+                rookSquare: Square(file: 0, rank: 1),
+                emptySquares: [Square(file: 1, rank: 1), Square(file: 2, rank: 1), Square(file: 3, rank: 1)],
+                safeSquares: [Square(file: 3, rank: 1), Square(file: 2, rank: 1)]
+            ) {
+                moves.append(Move(from: square, to: Square(file: 2, rank: 1), flags: [.castleQueenSide]))
+            }
+        case .black:
+            guard square == Square(file: 4, rank: 8) else { return }
+            if canCastle(
+                color: .black,
+                right: .blackKingSide,
+                rookSquare: Square(file: 7, rank: 8),
+                emptySquares: [Square(file: 5, rank: 8), Square(file: 6, rank: 8)],
+                safeSquares: [Square(file: 5, rank: 8), Square(file: 6, rank: 8)]
+            ) {
+                moves.append(Move(from: square, to: Square(file: 6, rank: 8), flags: [.castleKingSide]))
+            }
+            if canCastle(
+                color: .black,
+                right: .blackQueenSide,
+                rookSquare: Square(file: 0, rank: 8),
+                emptySquares: [Square(file: 1, rank: 8), Square(file: 2, rank: 8), Square(file: 3, rank: 8)],
+                safeSquares: [Square(file: 3, rank: 8), Square(file: 2, rank: 8)]
+            ) {
+                moves.append(Move(from: square, to: Square(file: 2, rank: 8), flags: [.castleQueenSide]))
+            }
+        }
+    }
+
+    func canCastle(
+        color: Color,
+        right: CastlingRights,
+        rookSquare: Square,
+        emptySquares: [Square],
+        safeSquares: [Square]
+    ) -> Bool {
+        guard castlingRights.contains(right),
+              board[rookSquare] == Piece(color: color, type: .rook) else {
+            return false
+        }
+
+        guard emptySquares.allSatisfy({ board[$0] == nil }) else { return false }
+        return safeSquares.allSatisfy { !isSquare($0, attackedBy: color.opposite) }
+    }
+
+    func isSquare(_ square: Square, attackedBy attacker: Color) -> Bool {
+        let pawnSourceRankDelta = attacker == .white ? -1 : 1
+        for fileDelta in [-1, 1] {
+            if let source = square.offset(file: fileDelta, rank: pawnSourceRankDelta),
+               board[source] == Piece(color: attacker, type: .pawn) {
+                return true
+            }
+        }
+
+        for offset in Self.knightOffsets {
+            if let source = square.offset(file: offset.0, rank: offset.1),
+               board[source] == Piece(color: attacker, type: .knight) {
+                return true
+            }
+        }
+
+        for offset in Self.kingOffsets {
+            if let source = square.offset(file: offset.0, rank: offset.1),
+               board[source] == Piece(color: attacker, type: .king) {
+                return true
+            }
+        }
+
+        if isSquare(square, attackedBy: attacker, along: Self.bishopDirections, pieceTypes: [.bishop, .queen]) {
+            return true
+        }
+
+        return isSquare(square, attackedBy: attacker, along: Self.rookDirections, pieceTypes: [.rook, .queen])
+    }
+
+    func isSquare(
+        _ square: Square,
+        attackedBy attacker: Color,
+        along directions: [(Int, Int)],
+        pieceTypes: Set<PieceType>
+    ) -> Bool {
+        for direction in directions {
+            var current = square
+            while let source = current.offset(file: direction.0, rank: direction.1) {
+                if let piece = board[source] {
+                    if piece.color == attacker && pieceTypes.contains(piece.type) {
+                        return true
+                    }
+                    break
+                }
+                current = source
+            }
+        }
+        return false
+    }
+
+    func kingSquare(for color: Color) -> Square? {
+        for index in 0..<64 {
+            let square = Square(index: index)
+            if board[square] == Piece(color: color, type: .king) {
+                return square
+            }
+        }
+        return nil
+    }
+
+    func capturedPiece(for move: Move) -> Piece? {
+        board[move.to]
+    }
+
+    func isEnPassant(_ move: Move, movingPiece: Piece) -> Bool {
+        movingPiece.type == .pawn
+            && move.to == enPassantTarget
+            && move.from.file != move.to.file
+            && board[move.to] == nil
+    }
+
+    mutating func moveCastlingRook(forKingMove move: Move) {
+        let rank = move.from.rank
+        if move.to.file == 6 {
+            let rookFrom = Square(file: 7, rank: rank)
+            let rookTo = Square(file: 5, rank: rank)
+            board[rookTo] = board[rookFrom]
+            board[rookFrom] = nil
+        } else if move.to.file == 2 {
+            let rookFrom = Square(file: 0, rank: rank)
+            let rookTo = Square(file: 3, rank: rank)
+            board[rookTo] = board[rookFrom]
+            board[rookFrom] = nil
+        }
+    }
+
+    func canonicalLegalMove(matching move: Move) -> Move? {
+        legalMoves().first {
+            $0.from == move.from && $0.to == move.to && $0.promotion == move.promotion
+        }
+    }
+
+    func disambiguation(for move: Move, piece: Piece) -> String {
+        let alternatives = legalMoves().filter {
+            $0 != move
+                && $0.to == move.to
+                && $0.promotion == move.promotion
+                && board[$0.from] == piece
+        }
+
+        guard !alternatives.isEmpty else { return "" }
+
+        let hasSameFile = alternatives.contains { $0.from.file == move.from.file }
+        let hasSameRank = alternatives.contains { $0.from.rank == move.from.rank }
+
+        if !hasSameFile {
+            return Self.fileName(move.from.file)
+        }
+        if !hasSameRank {
+            return String(move.from.rank)
+        }
+        return Self.fileName(move.from.file) + String(move.from.rank)
+    }
+
+    static func fileName(_ file: Int) -> String {
+        String(Character(UnicodeScalar(Int(UnicodeScalar("a").value) + file)!))
+    }
+
+    static func normalizedSAN(_ san: String) -> String {
+        var text = String(san.drop(while: { $0.isWhitespace }).reversed().drop(while: { $0.isWhitespace }).reversed())
+        text = String(text.map { $0 == "0" ? "O" : $0 })
+        while let last = text.last, ["!", "?", "+", "#"].contains(last) {
+            text.removeLast()
+        }
+        return text
+    }
+}
+
+private extension Square {
+    func offset(file fileDelta: Int, rank rankDelta: Int) -> Square? {
+        let newFile = file + fileDelta
+        let newRank = rank + rankDelta
+        guard (0..<8).contains(newFile), (1...8).contains(newRank) else { return nil }
+        return Square(file: newFile, rank: newRank)
+    }
+}
+
+private extension CastlingRights {
+    mutating func removeRights(afterMoving piece: Piece, from square: Square) {
+        if piece.type == .king {
+            switch piece.color {
+            case .white:
+                remove([.whiteKingSide, .whiteQueenSide])
+            case .black:
+                remove([.blackKingSide, .blackQueenSide])
+            }
+        } else if piece.type == .rook {
+            removeRightsForRookSquare(square)
+        }
+    }
+
+    mutating func removeRights(afterCapturing piece: Piece, on square: Square) {
+        guard piece.type == .rook else { return }
+        removeRightsForRookSquare(square)
+    }
+
+    mutating func removeRightsForRookSquare(_ square: Square) {
+        switch (square.file, square.rank) {
+        case (0, 1):
+            remove(.whiteQueenSide)
+        case (7, 1):
+            remove(.whiteKingSide)
+        case (0, 8):
+            remove(.blackQueenSide)
+        case (7, 8):
+            remove(.blackKingSide)
+        default:
+            break
+        }
+    }
+}
+
+private extension PieceType {
+    static let promotionTypes: [PieceType] = [.queen, .rook, .bishop, .knight]
+
+    var sanSymbol: String {
+        switch self {
+        case .pawn: ""
+        case .knight: "N"
+        case .bishop: "B"
+        case .rook: "R"
+        case .queen: "Q"
+        case .king: "K"
+        }
+    }
+
+    var uciPromotionSymbol: Character {
+        switch self {
+        case .queen: "q"
+        case .rook: "r"
+        case .bishop: "b"
+        case .knight: "n"
+        case .pawn, .king: " "
+        }
+    }
+
+    init?(uciPromotionSymbol: Character) {
+        switch uciPromotionSymbol {
+        case "q": self = .queen
+        case "r": self = .rook
+        case "b": self = .bishop
+        case "n": self = .knight
+        default: return nil
+        }
     }
 }
