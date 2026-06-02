@@ -17,6 +17,10 @@
     "license": "AGPL-3.0-or-later",
     "basePath": "Sounds/standard",
     "move": "move.mp3",
-    "capture": "capture.mp3"
+    "capture": "capture.mp3",
+    "check": "check.mp3",
+    "castle": "castle.mp3",
+    "promotion": "promote.mp3",
+    "gameEnd": "game-end.mp3"
   }
 }

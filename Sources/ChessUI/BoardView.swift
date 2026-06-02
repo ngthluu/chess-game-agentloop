@@ -6,6 +6,9 @@ public struct BoardView: View {
     private let staticPosition: Position
     private let staticIsFlipped: Bool
     @State private var activeDrag: ActivePieceDrag?
+    @State private var animatedMove: AnimatedPieceMove?
+    @State private var animatedMoveGeneration = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let assetManifest: ChessUIAssetManifest?
 
@@ -67,11 +70,20 @@ public struct BoardView: View {
 
                 if let activeDrag {
                     PieceView(piece: activeDrag.piece, assetManifest: assetManifest)
-                        .padding(6)
+                        .padding(Theme.Spacing.squarePiecePadding)
                         .frame(width: squareSize, height: squareSize)
                         .position(dragPosition(for: activeDrag, squareSize: squareSize))
                         .allowsHitTesting(false)
                         .zIndex(1)
+                }
+
+                if let animatedMove {
+                    PieceView(piece: animatedMove.piece, assetManifest: assetManifest)
+                        .padding(Theme.Spacing.squarePiecePadding)
+                        .frame(width: squareSize, height: squareSize)
+                        .position(animatedPosition(for: animatedMove, squareSize: squareSize))
+                        .allowsHitTesting(false)
+                        .zIndex(1.5)
                 }
 
                 if let pendingPromotion = viewModel?.pendingPromotion {
@@ -81,7 +93,7 @@ public struct BoardView: View {
                     ) { promotion in
                         viewModel?.choosePromotion(promotion)
                     }
-                    .frame(width: min(boardSize * 0.72, 320), height: 72)
+                    .frame(width: min(boardSize * 0.78, 360))
                     .position(x: boardSize / 2, y: boardSize / 2)
                     .zIndex(2)
                 }
@@ -90,6 +102,14 @@ public struct BoardView: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityLabel("Chess board")
+        .onChange(of: viewModel?.lastMove) { _, move in
+            startMoveAnimation(for: move)
+        }
+        .onChange(of: reduceMotion) { _, isReduceMotionEnabled in
+            if isReduceMotionEnabled {
+                animatedMove = nil
+            }
+        }
     }
 
     private var position: Position {
@@ -102,6 +122,9 @@ public struct BoardView: View {
 
     private func displayedPiece(at square: Square) -> Piece? {
         if activeDrag?.from == square {
+            return nil
+        }
+        if animatedMove?.move.to == square {
             return nil
         }
 
@@ -159,6 +182,40 @@ public struct BoardView: View {
         )
     }
 
+    private func animatedPosition(for animatedMove: AnimatedPieceMove, squareSize: CGFloat) -> CGPoint {
+        let square = animatedMove.isAtDestination ? animatedMove.move.to : animatedMove.move.from
+        let point = BoardLayout.point(for: square, isFlipped: isFlipped)
+        return CGPoint(
+            x: (CGFloat(point.column) + 0.5) * squareSize,
+            y: (CGFloat(point.row) + 0.5) * squareSize
+        )
+    }
+
+    private func startMoveAnimation(for move: Move?) {
+        guard let move, !reduceMotion, let piece = position.piece(at: move.to) else {
+            animatedMove = nil
+            return
+        }
+
+        animatedMoveGeneration += 1
+        let generation = animatedMoveGeneration
+        animatedMove = AnimatedPieceMove(id: generation, move: move, piece: piece, isAtDestination: false)
+
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: Theme.Animation.pieceMoveDuration)) {
+                if animatedMove?.id == generation {
+                    animatedMove?.isAtDestination = true
+                }
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + Theme.Animation.pieceMoveDuration + 0.04) {
+            if animatedMove?.id == generation {
+                animatedMove = nil
+            }
+        }
+    }
+
     private func targetSquare(forDragFrom square: Square, translation: CGSize, squareSize: CGFloat) -> Square? {
         let point = BoardLayout.point(for: square, isFlipped: isFlipped)
         let x = (CGFloat(point.column) + 0.5) * squareSize + translation.width
@@ -192,16 +249,16 @@ private struct BoardSquareView: View {
             squareColor
 
             if isLastMoveSquare {
-                SwiftUI.Color.yellow.opacity(0.34)
+                Theme.Palette.boardHighlight.swiftUIColor
             }
 
             if isCheckSquare {
-                SwiftUI.Color.red.opacity(0.42)
+                Theme.Palette.warning.swiftUIColor.opacity(0.42)
             }
 
             if let piece {
                 PieceView(piece: piece, assetManifest: assetManifest)
-                    .padding(6)
+                    .padding(Theme.Spacing.squarePiecePadding)
             }
 
             if isLegalTarget {
@@ -221,8 +278,8 @@ private struct BoardSquareView: View {
 
     private var squareColor: SwiftUI.Color {
         BoardLayout.isLightSquare(square)
-            ? SwiftUI.Color(red: 0.93, green: 0.93, blue: 0.82)
-            : SwiftUI.Color(red: 0.47, green: 0.60, blue: 0.33)
+            ? Theme.Palette.boardLight.swiftUIColor
+            : Theme.Palette.boardDark.swiftUIColor
     }
 }
 
@@ -254,25 +311,45 @@ private struct PromotionPicker: View {
     let onSelect: (PieceType) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(pendingPromotion.options, id: \.self) { pieceType in
-                Button {
-                    onSelect(pieceType)
-                } label: {
-                    PieceView(
-                        piece: Piece(color: pendingPromotion.color, type: pieceType),
-                        assetManifest: assetManifest
-                    )
-                    .padding(6)
-                    .frame(width: 56, height: 56)
+        let presentation = PromotionSheetPresentation.make(for: pendingPromotion)
+
+        VStack(alignment: .leading, spacing: 10) {
+            if let presentation {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(presentation.title)
+                        .font(.system(size: Theme.Typography.headingSize, weight: .semibold))
+                    Text(presentation.subtitle)
+                        .font(.system(size: Theme.Typography.bodySize, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Promote to \(pieceType.rawValue)")
+            }
+
+            HStack(spacing: 8) {
+                ForEach(pendingPromotion.options, id: \.self) { pieceType in
+                    Button {
+                        onSelect(pieceType)
+                    } label: {
+                        PieceView(
+                            piece: Piece(color: pendingPromotion.color, type: pieceType),
+                            assetManifest: assetManifest
+                        )
+                        .padding(Theme.Spacing.squarePiecePadding)
+                        .frame(width: 58, height: 58)
+                        .background(Theme.Palette.control.swiftUIColor)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Promote to \(pieceType.rawValue)")
+                }
             }
         }
-        .padding(8)
+        .padding(12)
         .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.card)
+                .stroke(.black.opacity(0.12), lineWidth: 1)
+        )
         .shadow(color: .black.opacity(0.24), radius: 10, x: 0, y: 4)
     }
 }
@@ -281,6 +358,13 @@ private struct ActivePieceDrag: Equatable {
     let from: Square
     let piece: Piece
     var translation: CGSize = .zero
+}
+
+private struct AnimatedPieceMove: Equatable {
+    let id: Int
+    let move: Move
+    let piece: Piece
+    var isAtDestination: Bool
 }
 
 private struct CoordinateLabels: View {
@@ -317,13 +401,13 @@ private struct CoordinateLabels: View {
     }
 
     private var coordinateFont: Font {
-        .system(size: 12, weight: .semibold, design: .rounded)
+        .system(size: Theme.Typography.coordinateSize, weight: .semibold, design: .rounded)
     }
 
     private var labelColor: SwiftUI.Color {
         BoardLayout.isLightSquare(square)
-            ? SwiftUI.Color(red: 0.47, green: 0.60, blue: 0.33)
-            : SwiftUI.Color(red: 0.93, green: 0.93, blue: 0.82)
+            ? Theme.Palette.boardDark.swiftUIColor
+            : Theme.Palette.boardLight.swiftUIColor
     }
 }
 

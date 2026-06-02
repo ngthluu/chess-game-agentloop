@@ -20,6 +20,10 @@ public struct ChessUIAssetManifest: Decodable, Sendable {
         public let basePath: String
         public let move: String
         public let capture: String
+        public let check: String?
+        public let castle: String?
+        public let promotion: String?
+        public let gameEnd: String?
     }
 
     public let stockfish: Stockfish
@@ -68,6 +72,18 @@ public struct ChessUIAssetManifest: Decodable, Sendable {
             fileName = sounds.move
         case .capture:
             fileName = sounds.capture
+        case .check:
+            guard let check = sounds.check else { return nil }
+            fileName = check
+        case .castle:
+            guard let castle = sounds.castle else { return nil }
+            fileName = castle
+        case .promotion:
+            guard let promotion = sounds.promotion else { return nil }
+            fileName = promotion
+        case .gameEnd:
+            guard let gameEnd = sounds.gameEnd else { return nil }
+            fileName = gameEnd
         }
 
         return bundle.url(
@@ -77,9 +93,42 @@ public struct ChessUIAssetManifest: Decodable, Sendable {
         )
     }
 
+    public func soundURL(for sound: MoveSound) -> URL? {
+        soundURL(for: sound, bundle: .module)
+    }
+
+    public func soundURL(for sound: MoveSound, bundle: Bundle) -> URL? {
+        switch sound {
+        case .move:
+            return soundURL(named: .move, bundle: bundle)
+        case .capture:
+            return soundURL(named: .capture, bundle: bundle)
+        case .check:
+            return soundURL(named: .check, bundle: bundle)
+        case .castle:
+            return soundURL(named: .castle, bundle: bundle)
+        case .promotion:
+            return soundURL(named: .promotion, bundle: bundle)
+        case .gameEnd:
+            return soundURL(named: .gameEnd, bundle: bundle)
+        }
+    }
+
+    public func availableSounds() -> Set<MoveSound> {
+        availableSounds(bundle: .module)
+    }
+
+    public func availableSounds(bundle: Bundle) -> Set<MoveSound> {
+        Set(MoveSound.allCases.filter { soundURL(for: $0, bundle: bundle) != nil })
+    }
+
     public enum SoundName: Sendable {
         case move
         case capture
+        case check
+        case castle
+        case promotion
+        case gameEnd
     }
 
     private static func pieceFileName(for piece: Piece) -> String {

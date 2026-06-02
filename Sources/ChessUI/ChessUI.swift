@@ -9,19 +9,36 @@ public enum ChessUI {
 
 public struct RootView: View {
     @State private var viewModel = GameViewModel()
+    @State private var soundPlayer = AVFoundationMoveSoundPlayer()
 
     public init() {}
 
     public var body: some View {
-        HStack(spacing: 0) {
-            BoardStage(viewModel: viewModel)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ZStack {
+            HStack(spacing: 0) {
+                BoardStage(viewModel: viewModel)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            SidePanel(viewModel: viewModel)
-                .frame(width: 360)
+                SidePanel(viewModel: viewModel)
+                    .frame(width: 360)
+            }
+
+            if let presentation = GameOverPresentation.make(
+                for: viewModel.gameStatus,
+                humanSide: viewModel.sideToPlay
+            ) {
+                GameOverModal(presentation: presentation) {
+                    viewModel.newGame()
+                }
+                .zIndex(3)
+            }
         }
         .frame(minWidth: 980, minHeight: 680)
-        .background(AppColor.table)
+        .background(Theme.Palette.table.swiftUIColor)
+        .onChange(of: viewModel.lastMoveSoundEvent) { _, event in
+            guard let event else { return }
+            soundPlayer.play(event.sound)
+        }
     }
 }
 
@@ -32,7 +49,7 @@ private struct BoardStage: View {
         GeometryReader { proxy in
             let boardSize = max(320, min(proxy.size.width - 72, proxy.size.height - 48))
 
-            HStack(spacing: 14) {
+            HStack(spacing: Theme.Spacing.sectionGap) {
                 EvalBar(whiteShare: viewModel.evalBarWhiteShare)
                     .frame(width: 24, height: boardSize)
 
@@ -65,7 +82,7 @@ private struct SidePanel: View {
 
             ControlsPanel(viewModel: viewModel)
         }
-        .background(AppColor.panel)
+        .background(Theme.Palette.panel.swiftUIColor)
     }
 }
 
@@ -77,10 +94,10 @@ private struct StatusHeader: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("ChessGame")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: Theme.Typography.titleSize, weight: .semibold))
                     Text(statusText)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(viewModel.engineErrorMessage == nil ? .secondary : SwiftUI.Color.red)
+                        .font(.system(size: Theme.Typography.bodySize, weight: .medium))
+                        .foregroundStyle(viewModel.engineErrorMessage == nil ? .secondary : Theme.Palette.warning.swiftUIColor)
                         .lineLimit(2)
                         .minimumScaleFactor(0.82)
                 }
@@ -91,11 +108,11 @@ private struct StatusHeader: View {
                     .font(.system(size: 12, weight: .semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(AppColor.control)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .background(Theme.Palette.control.swiftUIColor)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control))
             }
         }
-        .padding(18)
+        .padding(Theme.Spacing.panelPadding)
     }
 
     private var statusText: String {
@@ -115,14 +132,14 @@ private struct MoveList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Moves")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: Theme.Typography.headingSize, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if viewModel.moveRows.isEmpty {
                         Text("No moves")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: Theme.Typography.bodySize, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 120)
                     } else {
@@ -134,7 +151,7 @@ private struct MoveList: View {
             }
             .scrollIndicators(.visible)
         }
-        .padding(18)
+        .padding(Theme.Spacing.panelPadding)
     }
 }
 
@@ -153,7 +170,7 @@ private struct MoveRow: View {
         }
         .frame(height: 30)
         .padding(.horizontal, 8)
-        .background(row.number.isMultiple(of: 2) ? AppColor.moveStripe : .clear)
+        .background(row.number.isMultiple(of: 2) ? Theme.Palette.moveStripe.swiftUIColor : .clear)
         .clipShape(RoundedRectangle(cornerRadius: 5))
     }
 }
@@ -167,7 +184,7 @@ private struct MoveSANText: View {
 
     var body: some View {
         Text(san ?? "")
-            .font(.system(size: 14, weight: .semibold))
+            .font(.system(size: Theme.Typography.moveSize, weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -181,7 +198,7 @@ private struct CapturesPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Material")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: Theme.Typography.headingSize, weight: .semibold))
                     .foregroundStyle(.secondary)
 
                 Spacer(minLength: 0)
@@ -202,7 +219,7 @@ private struct CapturesPanel: View {
                 pieces: viewModel.capturedWhitePieces
             )
         }
-        .padding(18)
+        .padding(Theme.Spacing.panelPadding)
     }
 }
 
@@ -220,7 +237,7 @@ private struct CapturedPiecesRow: View {
             HStack(spacing: 5) {
                 if pieces.isEmpty {
                     Text("None")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: Theme.Typography.bodySize, weight: .medium))
                         .foregroundStyle(.tertiary)
                 } else {
                     ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
@@ -242,9 +259,9 @@ private struct CapturedPieceToken: View {
     var body: some View {
         Text(piece.displaySymbol)
             .font(.system(size: 12, weight: .bold, design: .rounded))
-            .foregroundStyle(isWhitePiece ? AppColor.darkText : .white)
+            .foregroundStyle(isWhitePiece ? Theme.Palette.darkText.swiftUIColor : .white)
             .frame(width: 24, height: 24)
-            .background(isWhitePiece ? AppColor.lightPiece : AppColor.darkPiece)
+            .background(isWhitePiece ? Theme.Palette.lightPiece.swiftUIColor : Theme.Palette.darkPiece.swiftUIColor)
             .clipShape(Circle())
             .overlay(Circle().stroke(.black.opacity(0.12), lineWidth: 1))
     }
@@ -252,10 +269,11 @@ private struct CapturedPieceToken: View {
 
 private struct ControlsPanel: View {
     let viewModel: GameViewModel
+    @State private var isAboutPresented = false
 
     var body: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 10) {
+        VStack(spacing: Theme.Spacing.sectionGap) {
+            HStack(spacing: Theme.Spacing.controlGap) {
                 Button {
                     viewModel.newGame()
                 } label: {
@@ -270,7 +288,7 @@ private struct ControlsPanel: View {
                 .disabled(!viewModel.gameStatus.isActive)
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: Theme.Spacing.controlGap) {
                 Button {
                     viewModel.undo()
                 } label: {
@@ -283,6 +301,12 @@ private struct ControlsPanel: View {
                 } label: {
                     Label("Flip", systemImage: "arrow.triangle.2.circlepath")
                 }
+            }
+
+            Button {
+                isAboutPresented = true
+            } label: {
+                Label("About", systemImage: "info.circle")
             }
 
             Picker(
@@ -313,7 +337,10 @@ private struct ControlsPanel: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
-        .padding(18)
+        .padding(Theme.Spacing.panelPadding)
+        .sheet(isPresented: $isAboutPresented) {
+            AboutPanel()
+        }
     }
 }
 
@@ -327,11 +354,11 @@ private struct EvalBar: View {
 
             VStack(spacing: 0) {
                 Rectangle()
-                    .fill(AppColor.darkPiece)
+                    .fill(Theme.Palette.darkPiece.swiftUIColor)
                     .frame(height: blackHeight)
 
                 Rectangle()
-                    .fill(AppColor.lightPiece)
+                    .fill(Theme.Palette.lightPiece.swiftUIColor)
                     .frame(height: whiteHeight)
             }
             .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -341,12 +368,84 @@ private struct EvalBar: View {
     }
 }
 
-private enum AppColor {
-    static let table = SwiftUI.Color(red: 0.18, green: 0.20, blue: 0.18)
-    static let panel = SwiftUI.Color(red: 0.94, green: 0.94, blue: 0.90)
-    static let control = SwiftUI.Color(red: 0.86, green: 0.88, blue: 0.80)
-    static let moveStripe = SwiftUI.Color.black.opacity(0.045)
-    static let lightPiece = SwiftUI.Color(red: 0.97, green: 0.96, blue: 0.88)
-    static let darkPiece = SwiftUI.Color(red: 0.16, green: 0.17, blue: 0.16)
-    static let darkText = SwiftUI.Color(red: 0.12, green: 0.13, blue: 0.12)
+private struct GameOverModal: View {
+    let presentation: GameOverPresentation
+    let onRematch: () -> Void
+
+    var body: some View {
+        ZStack {
+            Theme.Palette.modalScrim.swiftUIColor
+                .ignoresSafeArea()
+
+            VStack(spacing: Theme.Spacing.sectionGap) {
+                Text(presentation.title)
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundStyle(titleColor)
+
+                VStack(spacing: 4) {
+                    Text(presentation.subtitle)
+                        .font(.system(size: Theme.Typography.headingSize, weight: .semibold))
+                    Text(presentation.reason)
+                        .font(.system(size: Theme.Typography.bodySize, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                Button {
+                    onRematch()
+                } label: {
+                    Label(presentation.rematchTitle, systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+            .padding(22)
+            .frame(width: 320)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.modal))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.modal)
+                    .stroke(.black.opacity(0.12), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.28), radius: 22, x: 0, y: 12)
+        }
+    }
+
+    private var titleColor: SwiftUI.Color {
+        switch presentation.result {
+        case .win:
+            Theme.Palette.accent.swiftUIColor
+        case .loss:
+            Theme.Palette.warning.swiftUIColor
+        case .draw:
+            Theme.Palette.darkText.swiftUIColor
+        }
+    }
+}
+
+private struct AboutPanel: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sectionGap) {
+            HStack {
+                Text("About ChessGame")
+                    .font(.system(size: Theme.Typography.titleSize, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Credits")
+                    .font(.system(size: Theme.Typography.headingSize, weight: .semibold))
+                Text("Stockfish chess engine, GPLv3.")
+                Text("cburnett chess piece set.")
+                Text("This app runs 100% offline. The bundled engine, pieces, and sounds are local assets.")
+            }
+            .font(.system(size: Theme.Typography.bodySize, weight: .medium))
+            .foregroundStyle(Theme.Palette.darkText.swiftUIColor)
+        }
+        .padding(Theme.Spacing.panelPadding)
+        .frame(width: 360)
+        .background(Theme.Palette.panel.swiftUIColor)
+    }
 }

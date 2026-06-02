@@ -23,9 +23,12 @@ public final class GameViewModel {
     public private(set) var isEngineThinking: Bool
     public private(set) var engineErrorMessage: String?
     public private(set) var engineEvaluation: EngineEvaluation?
+    public private(set) var lastMoveMetadata: MoveApplicationMetadata?
+    public private(set) var lastMoveSoundEvent: MoveSoundEvent?
 
     @ObservationIgnored private let moveProvider: any MoveProvider
     @ObservationIgnored private var engineRequestGeneration = 0
+    @ObservationIgnored private var moveEventSequence = 0
 
     public init(
         position: Position = .start,
@@ -51,6 +54,8 @@ public final class GameViewModel {
         self.isEngineThinking = false
         self.engineErrorMessage = nil
         self.engineEvaluation = nil
+        self.lastMoveMetadata = nil
+        self.lastMoveSoundEvent = nil
         self.moveProvider = moveProvider
         self.checkSquare = Self.checkedKingSquare(in: position)
         self.gameStatus = Self.status(for: position)
@@ -137,6 +142,8 @@ public final class GameViewModel {
         position = .start
         moveHistory = []
         lastMove = nil
+        lastMoveMetadata = nil
+        lastMoveSoundEvent = nil
         pendingPromotion = nil
         engineErrorMessage = nil
         engineEvaluation = nil
@@ -163,6 +170,8 @@ public final class GameViewModel {
         cancelEngineRequest()
         position = lastRecord.positionBefore
         lastMove = moveHistory.last?.move
+        lastMoveMetadata = nil
+        lastMoveSoundEvent = nil
         pendingPromotion = nil
         engineErrorMessage = nil
         engineEvaluation = nil
@@ -250,7 +259,16 @@ public final class GameViewModel {
         let positionBefore = position
         let san = positionBefore.san(for: move)
         let capturedPiece = Self.capturedPiece(for: move, in: positionBefore)
+        let movingPiece = positionBefore.piece(at: move.from)
         let positionAfter = positionBefore.applying(move)
+        let nextStatus = Self.status(for: positionAfter)
+        let metadata = MoveApplicationMetadata(
+            capturedPiece: capturedPiece,
+            givesCheck: positionAfter.isKingInCheck(positionAfter.sideToMove),
+            endsGame: !nextStatus.isActive,
+            isCastle: Self.isCastle(move, movingPiece: movingPiece),
+            isPromotion: move.promotion != nil || move.flags.contains(.promotion)
+        )
         let moveNumber = positionBefore.sideToMove == .white
             ? positionBefore.fullmoveNumber
             : max(1, positionBefore.fullmoveNumber)
@@ -268,10 +286,16 @@ public final class GameViewModel {
         )
         position = positionAfter
         lastMove = move
+        lastMoveMetadata = metadata
+        moveEventSequence += 1
+        lastMoveSoundEvent = MoveSoundEvent(
+            sequence: moveEventSequence,
+            sound: MoveSound.preferred(for: move, metadata: metadata)
+        )
         pendingPromotion = nil
         clearSelection()
         checkSquare = Self.checkedKingSquare(in: position)
-        gameStatus = Self.status(for: position)
+        gameStatus = nextStatus
         refreshDerivedState()
     }
 
@@ -368,6 +392,12 @@ public final class GameViewModel {
         }
 
         return position.piece(at: Square(file: move.to.file, rank: move.from.rank))
+    }
+
+    private static func isCastle(_ move: Move, movingPiece: Piece?) -> Bool {
+        move.flags.contains(.castleKingSide)
+            || move.flags.contains(.castleQueenSide)
+            || (movingPiece?.type == .king && abs(move.to.file - move.from.file) == 2)
     }
 
     private static func status(for position: Position) -> GameStatus {
