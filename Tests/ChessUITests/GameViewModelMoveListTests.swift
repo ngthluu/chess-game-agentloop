@@ -2,9 +2,10 @@ import ChessEngine
 import XCTest
 @testable import ChessUI
 
+@MainActor
 final class GameViewModelMoveListTests: XCTestCase {
     func testMoveRowsRecordSANByMoveNumber() {
-        let viewModel = GameViewModel()
+        let viewModel = GameViewModel(moveProvider: InertMoveProvider())
 
         play("e2", "e4", in: viewModel)
         play("d7", "d5", in: viewModel)
@@ -22,7 +23,7 @@ final class GameViewModelMoveListTests: XCTestCase {
     }
 
     func testCapturedPiecesAndMaterialDiffUpdateFromMoveHistory() {
-        let viewModel = GameViewModel()
+        let viewModel = GameViewModel(moveProvider: InertMoveProvider())
 
         play("e2", "e4", in: viewModel)
         play("d7", "d5", in: viewModel)

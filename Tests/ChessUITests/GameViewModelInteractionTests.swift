@@ -2,9 +2,10 @@ import ChessEngine
 import XCTest
 @testable import ChessUI
 
+@MainActor
 final class GameViewModelInteractionTests: XCTestCase {
     func testTapSelectsPieceAndTapMovesToLegalTarget() {
-        let viewModel = GameViewModel()
+        let viewModel = GameViewModel(moveProvider: InertMoveProvider())
         let e2 = Square(algebraic: "e2")!
         let e3 = Square(algebraic: "e3")!
         let e4 = Square(algebraic: "e4")!
@@ -23,7 +24,7 @@ final class GameViewModelInteractionTests: XCTestCase {
     }
 
     func testIllegalDropLeavesPositionUnchangedAndKeepsLegalTargets() {
-        let viewModel = GameViewModel()
+        let viewModel = GameViewModel(moveProvider: InertMoveProvider())
         let startFEN = viewModel.position.fen
         let e2 = Square(algebraic: "e2")!
         let e4 = Square(algebraic: "e4")!
@@ -42,7 +43,7 @@ final class GameViewModelInteractionTests: XCTestCase {
 
     func testPromotionRequiresChoiceAndAppliesSelectedPromotion() throws {
         let position = try Position(fen: "k7/4P3/8/8/8/8/8/4K3 w - - 0 1")
-        let viewModel = GameViewModel(position: position)
+        let viewModel = GameViewModel(position: position, moveProvider: InertMoveProvider())
         let e7 = Square(algebraic: "e7")!
         let e8 = Square(algebraic: "e8")!
 
@@ -65,7 +66,7 @@ final class GameViewModelInteractionTests: XCTestCase {
 
     func testCheckSquareTracksSideToMoveKingInCheck() throws {
         let position = try Position(fen: "4k3/8/8/8/8/8/4Q3/4K3 b - - 0 1")
-        let viewModel = GameViewModel(position: position)
+        let viewModel = GameViewModel(position: position, moveProvider: InertMoveProvider())
 
         XCTAssertEqual(viewModel.checkSquare, Square(algebraic: "e8")!)
     }

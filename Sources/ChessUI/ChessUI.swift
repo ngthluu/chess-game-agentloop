@@ -78,9 +78,11 @@ private struct StatusHeader: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("ChessGame")
                         .font(.system(size: 20, weight: .semibold))
-                    Text(viewModel.gameStatus.displayText)
+                    Text(statusText)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(viewModel.engineErrorMessage == nil ? .secondary : SwiftUI.Color.red)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.82)
                 }
 
                 Spacer(minLength: 0)
@@ -94,6 +96,16 @@ private struct StatusHeader: View {
             }
         }
         .padding(18)
+    }
+
+    private var statusText: String {
+        if viewModel.isEngineThinking {
+            return "AI thinking..."
+        }
+        if let engineErrorMessage = viewModel.engineErrorMessage {
+            return engineErrorMessage
+        }
+        return viewModel.gameStatus.displayText
     }
 }
 

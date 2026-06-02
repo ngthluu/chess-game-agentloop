@@ -1,6 +1,8 @@
 import ChessEngine
+import Foundation
 import Observation
 
+@MainActor
 @Observable
 public final class GameViewModel {
     public var position: Position
@@ -18,12 +20,19 @@ public final class GameViewModel {
     public private(set) var lastMove: Move?
     public private(set) var checkSquare: Square?
     public private(set) var pendingPromotion: PendingPromotion?
+    public private(set) var isEngineThinking: Bool
+    public private(set) var engineErrorMessage: String?
+    public private(set) var engineEvaluation: EngineEvaluation?
+
+    @ObservationIgnored private let moveProvider: any MoveProvider
+    @ObservationIgnored private var engineRequestGeneration = 0
 
     public init(
         position: Position = .start,
         isBoardFlipped: Bool = false,
         difficulty: Int = 5,
-        sideToPlay: Color = .white
+        sideToPlay: Color = .white,
+        moveProvider: any MoveProvider = LocalAIMoveProvider()
     ) {
         self.position = position
         self.isBoardFlipped = isBoardFlipped
@@ -36,6 +45,13 @@ public final class GameViewModel {
         self.difficulty = Self.normalizedDifficulty(difficulty)
         self.sideToPlay = sideToPlay
         self.legalTargetSquares = []
+        self.selectedSquare = nil
+        self.lastMove = nil
+        self.pendingPromotion = nil
+        self.isEngineThinking = false
+        self.engineErrorMessage = nil
+        self.engineEvaluation = nil
+        self.moveProvider = moveProvider
         self.checkSquare = Self.checkedKingSquare(in: position)
         self.gameStatus = Self.status(for: position)
     }
@@ -101,7 +117,7 @@ public final class GameViewModel {
             return
         }
 
-        apply(move)
+        applyHumanMove(move)
     }
 
     public func legalMoves(from square: Square) -> [Move] {
@@ -117,10 +133,13 @@ public final class GameViewModel {
     }
 
     public func newGame() {
+        cancelEngineRequest()
         position = .start
         moveHistory = []
         lastMove = nil
         pendingPromotion = nil
+        engineErrorMessage = nil
+        engineEvaluation = nil
         clearSelection()
         checkSquare = Self.checkedKingSquare(in: position)
         gameStatus = Self.status(for: position)
@@ -129,6 +148,7 @@ public final class GameViewModel {
 
     public func resign() {
         guard gameStatus.isActive else { return }
+        cancelEngineRequest()
         gameStatus = .resigned(by: position.sideToMove)
         pendingPromotion = nil
         clearSelection()
@@ -140,9 +160,12 @@ public final class GameViewModel {
 
     public func undo() {
         guard let lastRecord = moveHistory.popLast() else { return }
+        cancelEngineRequest()
         position = lastRecord.positionBefore
         lastMove = moveHistory.last?.move
         pendingPromotion = nil
+        engineErrorMessage = nil
+        engineEvaluation = nil
         clearSelection()
         checkSquare = Self.checkedKingSquare(in: position)
         gameStatus = Self.status(for: position)
@@ -154,6 +177,7 @@ public final class GameViewModel {
     }
 
     public func setSide(_ side: Color) {
+        cancelEngineRequest()
         sideToPlay = side
         isBoardFlipped = side == .black
     }
@@ -166,7 +190,10 @@ public final class GameViewModel {
     }
 
     public var evalBarWhiteShare: Double {
-        min(0.94, max(0.06, 0.5 + Double(materialDiff) / 24.0))
+        if let engineEvaluation {
+            return Self.evalBarWhiteShare(for: engineEvaluation)
+        }
+        return min(0.94, max(0.06, 0.5 + Double(materialDiff) / 24.0))
     }
 
     public var sideChoices: [Color] {
@@ -207,8 +234,16 @@ public final class GameViewModel {
             return true
         }
 
-        apply(matchingMoves[0])
+        applyHumanMove(matchingMoves[0])
         return true
+    }
+
+    private func applyHumanMove(_ move: Move) {
+        cancelEngineRequest()
+        engineErrorMessage = nil
+        engineEvaluation = nil
+        apply(move)
+        scheduleEngineReplyIfNeeded()
     }
 
     private func apply(_ move: Move) {
@@ -238,6 +273,54 @@ public final class GameViewModel {
         checkSquare = Self.checkedKingSquare(in: position)
         gameStatus = Self.status(for: position)
         refreshDerivedState()
+    }
+
+    private func scheduleEngineReplyIfNeeded() {
+        guard gameStatus.isActive, position.sideToMove == sideToPlay.opposite else { return }
+
+        isEngineThinking = true
+        engineErrorMessage = nil
+        engineRequestGeneration += 1
+
+        let requestGeneration = engineRequestGeneration
+        let requestPosition = position
+        let requestDifficulty = difficulty
+        let provider = moveProvider
+
+        Task { @MainActor [weak self, requestGeneration, requestPosition, requestDifficulty, provider] in
+            do {
+                let move = try await provider.bestMove(for: requestPosition, difficulty: requestDifficulty)
+                let evaluation = await (provider as? any EngineEvaluatingMoveProvider)?.latestEvaluation()
+
+                guard let self, self.engineRequestGeneration == requestGeneration else { return }
+                guard self.gameStatus.isActive,
+                      self.position == requestPosition,
+                      self.position.sideToMove == self.sideToPlay.opposite else {
+                    self.isEngineThinking = false
+                    return
+                }
+                guard let legalMove = self.position.move(uci: move.uci) else {
+                    self.engineErrorMessage = Self.userFacingMessage(
+                        for: MoveProviderError.illegalEngineMove(move.uci)
+                    )
+                    self.isEngineThinking = false
+                    return
+                }
+
+                self.engineEvaluation = evaluation
+                self.apply(legalMove)
+                self.isEngineThinking = false
+            } catch {
+                guard let self, self.engineRequestGeneration == requestGeneration else { return }
+                self.engineErrorMessage = Self.userFacingMessage(for: error)
+                self.isEngineThinking = false
+            }
+        }
+    }
+
+    private func cancelEngineRequest() {
+        engineRequestGeneration += 1
+        isEngineThinking = false
     }
 
     private func refreshDerivedState() {
@@ -306,6 +389,25 @@ public final class GameViewModel {
 
     private static func normalizedDifficulty(_ difficulty: Int) -> Int {
         min(10, max(1, difficulty))
+    }
+
+    private static func userFacingMessage(for error: Error) -> String {
+        if let localizedError = error as? LocalizedError,
+           let message = localizedError.errorDescription {
+            return message
+        }
+        return "Engine error: \(error.localizedDescription)"
+    }
+
+    private static func evalBarWhiteShare(for evaluation: EngineEvaluation) -> Double {
+        switch evaluation.score {
+        case .centipawns(let score):
+            let whiteScore = evaluation.perspective == .white ? score : -score
+            return min(0.94, max(0.06, 0.5 + Double(whiteScore) / 1_600.0))
+        case .mate(let moves):
+            let winningPerspective = moves >= 0 ? evaluation.perspective : evaluation.perspective.opposite
+            return winningPerspective == .white ? 0.94 : 0.06
+        }
     }
 
     private static func checkedKingSquare(in position: Position) -> Square? {
