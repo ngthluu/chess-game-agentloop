@@ -24,5 +24,6 @@ let package = Package(
         ),
         .testTarget(name: "ChessEngineTests", dependencies: ["ChessEngine"]),
         .testTarget(name: "ChessAITests", dependencies: ["ChessAI"]),
+        .testTarget(name: "ChessUITests", dependencies: ["ChessUI"]),
     ]
 )
