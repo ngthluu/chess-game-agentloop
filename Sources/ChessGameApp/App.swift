@@ -7,6 +7,7 @@ struct ChessGameApp: App {
         WindowGroup("Chess") {
             RootView()
         }
+        .defaultSize(width: 1120, height: 760)
         .windowResizability(.contentSize)
     }
 }
