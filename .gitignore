@@ -1,1 +1,3 @@
 .agentloop/
+Sources/ChessUI/Resources/Engine/stockfish
+Sources/ChessUI/Resources/Engine/stockfish.source.sha256
