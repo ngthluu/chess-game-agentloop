@@ -8,8 +8,8 @@ This directory is populated by `Scripts/fetch-assets.sh`.
 - Source: https://github.com/official-stockfish/Stockfish/releases/tag/sf_18
 - Download: `stockfish-macos-m1-apple-silicon.tar`
 - License: GNU General Public License v3.0
-- Notes: the script verifies the official release archive SHA-256 before
-  extracting and installing the binary.
+- Notes: the script verifies both the official release archive SHA-256 and the
+  extracted binary SHA-256 before installing.
 
 ## Chess Pieces
 
