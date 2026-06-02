@@ -68,6 +68,69 @@ final class ChessAITests: XCTestCase {
             "go depth 12",
         ])
     }
+
+    func testAIPlayerConfiguresStockfishDifficultyProfilesAndReturnsLegalMove() async throws {
+        let expectedProfiles: [(level: Int, skill: Int, limit: Bool, elo: Int, movetime: Int)] = [
+            (1, 0, true, 1320, 100),
+            (2, 2, true, 1450, 150),
+            (3, 4, true, 1580, 250),
+            (4, 6, true, 1710, 350),
+            (5, 8, true, 1840, 500),
+            (6, 10, true, 1970, 700),
+            (7, 12, true, 2100, 1_000),
+            (8, 15, true, 2300, 1_400),
+            (9, 18, true, 2600, 2_000),
+            (10, 20, false, 3190, 3_000),
+        ]
+
+        for expected in expectedProfiles {
+            let transport = ScriptedUCITransport(responses: [
+                "uciok",
+                "readyok",
+                "bestmove e2e4",
+            ])
+            let player = AIPlayer(engine: UCIEngine(transport: transport))
+
+            let move = try await player.bestMove(for: .start, difficultyLevel: expected.level)
+
+            XCTAssertEqual(move, Position.start.move(uci: "e2e4"))
+            XCTAssertEqual(move.uci, "e2e4")
+
+            let sentLines = await transport.sentLines()
+            XCTAssertEqual(sentLines, [
+                "uci",
+                "setoption name Skill Level value \(expected.skill)",
+                "setoption name UCI_LimitStrength value \(expected.limit ? "true" : "false")",
+                "setoption name UCI_Elo value \(expected.elo)",
+                "isready",
+                "position fen \(Position.start.fen)",
+                "go movetime \(expected.movetime)",
+            ], "difficulty \(expected.level)")
+        }
+    }
+
+    func testAIPlayerEloDifficultyOverridesLimitStrengthAndElo() async throws {
+        let transport = ScriptedUCITransport(responses: [
+            "uciok",
+            "readyok",
+            "bestmove g1f3",
+        ])
+        let player = AIPlayer(engine: UCIEngine(transport: transport))
+
+        let move = try await player.bestMove(for: .start, difficulty: AIPlayer.Difficulty(elo: 2500))
+
+        XCTAssertEqual(move, Position.start.move(uci: "g1f3"))
+        let sentLines = await transport.sentLines()
+        XCTAssertEqual(sentLines, [
+            "uci",
+            "setoption name Skill Level value 18",
+            "setoption name UCI_LimitStrength value true",
+            "setoption name UCI_Elo value 2500",
+            "isready",
+            "position fen \(Position.start.fen)",
+            "go movetime 2000",
+        ])
+    }
 }
 
 private actor ScriptedUCITransport: UCIEngineTransport {

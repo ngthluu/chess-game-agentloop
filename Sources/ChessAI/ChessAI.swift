@@ -179,6 +179,130 @@ public struct UCIGoCommand: Equatable, Sendable {
     }
 }
 
+public struct AIPlayer: Sendable {
+    public struct Difficulty: Equatable, Sendable {
+        public static let minimumLevel = 1
+        public static let maximumLevel = 10
+        public static let minimumElo = 1320
+        public static let maximumElo = 3190
+
+        public let level: Int
+        public let elo: Int?
+
+        public init(level: Int, elo: Int? = nil) {
+            self.level = Self.clamp(level, minimum: Self.minimumLevel, maximum: Self.maximumLevel)
+            self.elo = elo.map { Self.clamp($0, minimum: Self.minimumElo, maximum: Self.maximumElo) }
+        }
+
+        public init(elo: Int) {
+            let clampedElo = Self.clamp(elo, minimum: Self.minimumElo, maximum: Self.maximumElo)
+            self.level = Self.level(forElo: clampedElo)
+            self.elo = clampedElo
+        }
+
+        public var profile: DifficultyProfile {
+            var profile = Self.profiles[level - 1]
+            if let elo {
+                profile.elo = elo
+                profile.limitStrength = true
+            }
+            return profile
+        }
+
+        private static let profiles: [DifficultyProfile] = [
+            DifficultyProfile(level: 1, skillLevel: 0, limitStrength: true, elo: 1320, movetimeMilliseconds: 100),
+            DifficultyProfile(level: 2, skillLevel: 2, limitStrength: true, elo: 1450, movetimeMilliseconds: 150),
+            DifficultyProfile(level: 3, skillLevel: 4, limitStrength: true, elo: 1580, movetimeMilliseconds: 250),
+            DifficultyProfile(level: 4, skillLevel: 6, limitStrength: true, elo: 1710, movetimeMilliseconds: 350),
+            DifficultyProfile(level: 5, skillLevel: 8, limitStrength: true, elo: 1840, movetimeMilliseconds: 500),
+            DifficultyProfile(level: 6, skillLevel: 10, limitStrength: true, elo: 1970, movetimeMilliseconds: 700),
+            DifficultyProfile(level: 7, skillLevel: 12, limitStrength: true, elo: 2100, movetimeMilliseconds: 1_000),
+            DifficultyProfile(level: 8, skillLevel: 15, limitStrength: true, elo: 2300, movetimeMilliseconds: 1_400),
+            DifficultyProfile(level: 9, skillLevel: 18, limitStrength: true, elo: 2600, movetimeMilliseconds: 2_000),
+            DifficultyProfile(level: 10, skillLevel: 20, limitStrength: false, elo: 3190, movetimeMilliseconds: 3_000),
+        ]
+
+        private static func clamp(_ value: Int, minimum: Int, maximum: Int) -> Int {
+            min(max(value, minimum), maximum)
+        }
+
+        private static func level(forElo elo: Int) -> Int {
+            profiles.min { lhs, rhs in
+                abs(lhs.elo - elo) < abs(rhs.elo - elo)
+            }?.level ?? maximumLevel
+        }
+    }
+
+    public struct DifficultyProfile: Equatable, Sendable {
+        public let level: Int
+        public let skillLevel: Int
+        public var limitStrength: Bool
+        public var elo: Int
+        public let movetimeMilliseconds: Int
+
+        public init(
+            level: Int,
+            skillLevel: Int,
+            limitStrength: Bool,
+            elo: Int,
+            movetimeMilliseconds: Int
+        ) {
+            self.level = level
+            self.skillLevel = skillLevel
+            self.limitStrength = limitStrength
+            self.elo = elo
+            self.movetimeMilliseconds = movetimeMilliseconds
+        }
+    }
+
+    private let engine: UCIEngine
+
+    public init(engine: UCIEngine) {
+        self.engine = engine
+    }
+
+    public init(executableURL: URL, arguments: [String] = []) {
+        self.engine = UCIEngine(executableURL: executableURL, arguments: arguments)
+    }
+
+    public static func makeLocalEnginePlayer(
+        binaryNames: [String] = ["stockfish", "Stockfish"]
+    ) throws -> AIPlayer {
+        AIPlayer(engine: try UCIEngine.makeLocalEngine(binaryNames: binaryNames))
+    }
+
+    public func bestMove(
+        for position: Position,
+        difficultyLevel: Int
+    ) async throws -> Move {
+        try await bestMove(for: position, difficulty: Difficulty(level: difficultyLevel))
+    }
+
+    public func bestMove(
+        for position: Position,
+        difficulty: Difficulty
+    ) async throws -> Move {
+        let profile = difficulty.profile
+
+        _ = try await engine.uci()
+        try await engine.setOption(name: "Skill Level", value: String(profile.skillLevel))
+        try await engine.setOption(name: "UCI_LimitStrength", value: profile.limitStrength ? "true" : "false")
+        try await engine.setOption(name: "UCI_Elo", value: String(profile.elo))
+        try await engine.isReady()
+        try await engine.position(.fen(position.fen))
+
+        let result = try await engine.go(UCIGoCommand(movetimeMilliseconds: profile.movetimeMilliseconds))
+        guard let moveText = result.bestMove.moveText else {
+            throw UCIEngineError.invalidBestMove("bestmove 0000")
+        }
+        guard let legalMove = position.move(uci: moveText) else {
+            throw UCIEngineError.invalidMove(moveText)
+        }
+
+        return legalMove
+    }
+}
+
 public enum UCIPosition: Equatable, Sendable {
     case startpos(moves: [String] = [])
     case fen(String, moves: [String] = [])
