@@ -84,4 +84,70 @@ final class ChessEngineTests: XCTestCase {
         XCTAssertEqual(san, "O-O")
         XCTAssertEqual(position.move(san: san), move)
     }
+
+    func testFoolsMateReportsCheckmateAndExportsPGN() throws {
+        var game = Game()
+
+        try game.apply(uci: "f2f3")
+        try game.apply(uci: "e7e5")
+        try game.apply(uci: "g2g4")
+        let mate = try game.apply(uci: "d8h4")
+
+        XCTAssertEqual(mate.san, "Qh4#")
+        XCTAssertTrue(game.state.isCheck)
+        XCTAssertEqual(game.currentResult, .checkmate(winner: .black))
+        XCTAssertEqual(game.pgn, "1. f3 e5 2. g4 Qh4# 0-1")
+    }
+
+    func testStalematePositionDetected() throws {
+        let game = try Game(position: Position(fen: "7k/5K2/6Q1/8/8/8/8/8 b - - 0 1"))
+
+        XCTAssertFalse(game.state.isCheck)
+        XCTAssertTrue(game.state.legalMoves.isEmpty)
+        XCTAssertEqual(game.currentResult, .stalemate)
+    }
+
+    func testInsufficientMaterialDetected() throws {
+        let game = try Game(position: Position(fen: "7k/8/8/8/8/8/8/KB6 w - - 0 1"))
+
+        XCTAssertEqual(game.currentResult, .insufficientMaterial)
+    }
+
+    func testThreefoldRepetitionDetected() throws {
+        var game = Game()
+
+        for uci in ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"] {
+            try game.apply(uci: uci)
+        }
+
+        XCTAssertEqual(game.currentResult, .threefoldRepetition)
+        XCTAssertEqual(game.pgn, "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 1/2-1/2")
+    }
+
+    func testFiftyMoveRuleDetected() throws {
+        var game = try Game(position: Position(fen: "4k2r/8/8/8/8/8/8/R3K3 w - - 99 50"))
+
+        try game.apply(uci: "a1a2")
+
+        XCTAssertEqual(game.position.halfmoveClock, 100)
+        XCTAssertEqual(game.currentResult, .fiftyMoveRule)
+    }
+
+    func testUndoRestoresPositionAndHistory() throws {
+        var game = Game()
+        let startFEN = game.position.fen
+
+        try game.apply(uci: "e2e4")
+        try game.apply(uci: "e7e5")
+        let undone = game.undo()
+
+        XCTAssertEqual(undone?.san, "e5")
+        XCTAssertEqual(game.history.map(\.san), ["e4"])
+        XCTAssertEqual(game.position.fen, "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")
+
+        _ = game.undo()
+        XCTAssertEqual(game.position.fen, startFEN)
+        XCTAssertTrue(game.history.isEmpty)
+        XCTAssertNil(game.currentResult)
+    }
 }

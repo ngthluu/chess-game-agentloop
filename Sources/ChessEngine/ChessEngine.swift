@@ -411,6 +411,197 @@ public struct Position: Equatable, Sendable {
     }
 }
 
+public enum GameResult: Equatable, Sendable {
+    case checkmate(winner: Color)
+    case stalemate
+    case insufficientMaterial
+    case fiftyMoveRule
+    case threefoldRepetition
+
+    public var pgnMarker: String {
+        switch self {
+        case .checkmate(let winner):
+            winner == .white ? "1-0" : "0-1"
+        case .stalemate, .insufficientMaterial, .fiftyMoveRule, .threefoldRepetition:
+            "1/2-1/2"
+        }
+    }
+}
+
+public struct GameState: Equatable, Sendable {
+    public let position: Position
+    public let legalMoves: [Move]
+    public let isCheck: Bool
+    public let result: GameResult?
+
+    public init(position: Position, repetitionCount: Int = 1) {
+        self.position = position
+        self.legalMoves = position.legalMoves()
+        self.isCheck = position.isKingInCheck(position.sideToMove)
+
+        if legalMoves.isEmpty {
+            self.result = isCheck ? .checkmate(winner: position.sideToMove.opposite) : .stalemate
+        } else if position.hasInsufficientMaterial {
+            self.result = .insufficientMaterial
+        } else if position.halfmoveClock >= 100 {
+            self.result = .fiftyMoveRule
+        } else if repetitionCount >= 3 {
+            self.result = .threefoldRepetition
+        } else {
+            self.result = nil
+        }
+    }
+}
+
+public struct MoveRecord: Equatable, Sendable {
+    public let moveNumber: Int
+    public let color: Color
+    public let move: Move
+    public let san: String
+    public let positionBefore: Position
+    public let positionAfter: Position
+
+    public init(
+        moveNumber: Int,
+        color: Color,
+        move: Move,
+        san: String,
+        positionBefore: Position,
+        positionAfter: Position
+    ) {
+        self.moveNumber = moveNumber
+        self.color = color
+        self.move = move
+        self.san = san
+        self.positionBefore = positionBefore
+        self.positionAfter = positionAfter
+    }
+}
+
+public enum GameError: Error, Equatable, CustomStringConvertible {
+    case illegalMove(String)
+    case gameAlreadyOver(GameResult)
+
+    public var description: String {
+        switch self {
+        case .illegalMove(let move):
+            "Illegal move: \(move)"
+        case .gameAlreadyOver(let result):
+            "Game is already over: \(result)"
+        }
+    }
+}
+
+public struct Game: Equatable, Sendable {
+    public private(set) var position: Position
+    public private(set) var history: [MoveRecord]
+    private var repetitionCounts: [String: Int]
+
+    public init(position: Position = .start) {
+        self.position = position
+        self.history = []
+        self.repetitionCounts = [position.repetitionKey: 1]
+    }
+
+    public var state: GameState {
+        GameState(position: position, repetitionCount: repetitionCounts[position.repetitionKey, default: 0])
+    }
+
+    public var currentResult: GameResult? {
+        state.result
+    }
+
+    public var moveHistory: [MoveRecord] {
+        history
+    }
+
+    @discardableResult
+    public mutating func apply(_ move: Move) throws -> MoveRecord {
+        if let currentResult {
+            throw GameError.gameAlreadyOver(currentResult)
+        }
+
+        guard let legalMove = position.canonicalLegalMove(matching: move) else {
+            throw GameError.illegalMove(move.uci)
+        }
+
+        let before = position
+        let san = before.san(for: legalMove)
+        let after = before.applying(legalMove)
+        let record = MoveRecord(
+            moveNumber: before.fullmoveNumber,
+            color: before.sideToMove,
+            move: legalMove,
+            san: san,
+            positionBefore: before,
+            positionAfter: after
+        )
+
+        position = after
+        history.append(record)
+        repetitionCounts[after.repetitionKey, default: 0] += 1
+
+        return record
+    }
+
+    @discardableResult
+    public mutating func apply(uci: String) throws -> MoveRecord {
+        if let currentResult {
+            throw GameError.gameAlreadyOver(currentResult)
+        }
+
+        guard let move = position.move(uci: uci) else {
+            throw GameError.illegalMove(uci)
+        }
+        return try apply(move)
+    }
+
+    @discardableResult
+    public mutating func apply(san: String) throws -> MoveRecord {
+        if let currentResult {
+            throw GameError.gameAlreadyOver(currentResult)
+        }
+
+        guard let move = position.move(san: san) else {
+            throw GameError.illegalMove(san)
+        }
+        return try apply(move)
+    }
+
+    @discardableResult
+    public mutating func undo() -> MoveRecord? {
+        guard let record = history.popLast() else { return nil }
+        let key = position.repetitionKey
+        if let count = repetitionCounts[key], count <= 1 {
+            repetitionCounts.removeValue(forKey: key)
+        } else {
+            repetitionCounts[key] = repetitionCounts[key, default: 0] - 1
+        }
+        position = record.positionBefore
+        return record
+    }
+
+    public var pgn: String {
+        var tokens: [String] = []
+
+        for record in history {
+            if record.color == .white {
+                tokens.append("\(record.moveNumber).")
+            } else if tokens.isEmpty {
+                tokens.append("\(record.moveNumber)...")
+            }
+            tokens.append(record.san)
+        }
+
+        tokens.append(currentResult?.pgnMarker ?? "*")
+        return tokens.joined(separator: " ")
+    }
+
+    public func exportPGN() -> String {
+        pgn
+    }
+}
+
 public extension Position {
     func pseudoLegalMoves() -> [Move] {
         var moves: [Move] = []
@@ -864,12 +1055,52 @@ private extension Position {
     }
 }
 
+private extension Position {
+    var repetitionKey: String {
+        let fields = fen.split(separator: " ")
+        return fields.prefix(4).joined(separator: " ")
+    }
+
+    var hasInsufficientMaterial: Bool {
+        var minorPieces: [(type: PieceType, square: Square)] = []
+
+        for index in 0..<64 {
+            let square = Square(index: index)
+            guard let piece = board[square] else { continue }
+
+            switch piece.type {
+            case .king:
+                continue
+            case .pawn, .rook, .queen:
+                return false
+            case .bishop, .knight:
+                minorPieces.append((piece.type, square))
+            }
+        }
+
+        if minorPieces.count <= 1 {
+            return true
+        }
+
+        if minorPieces.allSatisfy({ $0.type == .bishop }) {
+            let firstColor = minorPieces[0].square.isLightSquare
+            return minorPieces.allSatisfy { $0.square.isLightSquare == firstColor }
+        }
+
+        return false
+    }
+}
+
 private extension Square {
     func offset(file fileDelta: Int, rank rankDelta: Int) -> Square? {
         let newFile = file + fileDelta
         let newRank = rank + rankDelta
         guard (0..<8).contains(newFile), (1...8).contains(newRank) else { return nil }
         return Square(file: newFile, rank: newRank)
+    }
+
+    var isLightSquare: Bool {
+        (file + rank) % 2 == 1
     }
 }
 
