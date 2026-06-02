@@ -2,24 +2,38 @@ import ChessEngine
 import SwiftUI
 
 public struct BoardView: View {
-    public let position: Position
-    public let isFlipped: Bool
+    private let viewModel: GameViewModel?
+    private let staticPosition: Position
+    private let staticIsFlipped: Bool
+    @State private var activeDrag: ActivePieceDrag?
 
     private let assetManifest: ChessUIAssetManifest?
+
+    public init(
+        viewModel: GameViewModel,
+        assetManifest: ChessUIAssetManifest? = ChessUIAssetManifest.load()
+    ) {
+        self.viewModel = viewModel
+        self.staticPosition = viewModel.position
+        self.staticIsFlipped = viewModel.isBoardFlipped
+        self.assetManifest = assetManifest
+    }
 
     public init(
         position: Position,
         isFlipped: Bool = false,
         assetManifest: ChessUIAssetManifest? = ChessUIAssetManifest.load()
     ) {
-        self.position = position
-        self.isFlipped = isFlipped
+        self.viewModel = nil
+        self.staticPosition = position
+        self.staticIsFlipped = isFlipped
         self.assetManifest = assetManifest
     }
 
     public var body: some View {
         GeometryReader { proxy in
             let boardSize = min(proxy.size.width, proxy.size.height)
+            let squareSize = boardSize / 8
 
             ZStack {
                 LazyVGrid(
@@ -33,18 +47,131 @@ public struct BoardView: View {
                             square: square,
                             point: point,
                             isFlipped: isFlipped,
-                            piece: position.piece(at: square),
+                            piece: displayedPiece(at: square),
+                            isSelected: viewModel?.selectedSquare == square,
+                            isLastMoveSquare: isLastMoveSquare(square),
+                            isCheckSquare: viewModel?.checkSquare == square,
+                            isLegalTarget: viewModel?.legalTargetSquares.contains(square) ?? false,
+                            isCaptureTarget: isCaptureTarget(square),
                             assetManifest: assetManifest
                         )
                         .aspectRatio(1, contentMode: .fit)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            viewModel?.tapSquare(square)
+                        }
+                        .gesture(dragGesture(from: square, squareSize: squareSize))
                     }
                 }
                 .frame(width: boardSize, height: boardSize)
+
+                if let activeDrag {
+                    PieceView(piece: activeDrag.piece, assetManifest: assetManifest)
+                        .padding(6)
+                        .frame(width: squareSize, height: squareSize)
+                        .position(dragPosition(for: activeDrag, squareSize: squareSize))
+                        .allowsHitTesting(false)
+                        .zIndex(1)
+                }
+
+                if let pendingPromotion = viewModel?.pendingPromotion {
+                    PromotionPicker(
+                        pendingPromotion: pendingPromotion,
+                        assetManifest: assetManifest
+                    ) { promotion in
+                        viewModel?.choosePromotion(promotion)
+                    }
+                    .frame(width: min(boardSize * 0.72, 320), height: 72)
+                    .position(x: boardSize / 2, y: boardSize / 2)
+                    .zIndex(2)
+                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityLabel("Chess board")
+    }
+
+    private var position: Position {
+        viewModel?.position ?? staticPosition
+    }
+
+    private var isFlipped: Bool {
+        viewModel?.isBoardFlipped ?? staticIsFlipped
+    }
+
+    private func displayedPiece(at square: Square) -> Piece? {
+        if activeDrag?.from == square {
+            return nil
+        }
+
+        return position.piece(at: square)
+    }
+
+    private func isLastMoveSquare(_ square: Square) -> Bool {
+        guard let lastMove = viewModel?.lastMove else { return false }
+        return lastMove.from == square || lastMove.to == square
+    }
+
+    private func isCaptureTarget(_ square: Square) -> Bool {
+        (viewModel?.legalTargetSquares.contains(square) ?? false)
+            && position.piece(at: square) != nil
+    }
+
+    private func dragGesture(from square: Square, squareSize: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                guard let viewModel else { return }
+
+                if activeDrag == nil {
+                    guard viewModel.beginDrag(from: square),
+                          let piece = position.piece(at: square) else {
+                        return
+                    }
+
+                    activeDrag = ActivePieceDrag(from: square, piece: piece)
+                }
+
+                activeDrag?.translation = value.translation
+            }
+            .onEnded { value in
+                guard let viewModel, let activeDrag else { return }
+
+                if let target = targetSquare(
+                    forDragFrom: activeDrag.from,
+                    translation: value.translation,
+                    squareSize: squareSize
+                ) {
+                    _ = viewModel.dropPiece(from: activeDrag.from, to: target)
+                } else {
+                    viewModel.cancelDrag()
+                }
+
+                self.activeDrag = nil
+            }
+    }
+
+    private func dragPosition(for drag: ActivePieceDrag, squareSize: CGFloat) -> CGPoint {
+        let point = BoardLayout.point(for: drag.from, isFlipped: isFlipped)
+        return CGPoint(
+            x: (CGFloat(point.column) + 0.5) * squareSize + drag.translation.width,
+            y: (CGFloat(point.row) + 0.5) * squareSize + drag.translation.height
+        )
+    }
+
+    private func targetSquare(forDragFrom square: Square, translation: CGSize, squareSize: CGFloat) -> Square? {
+        let point = BoardLayout.point(for: square, isFlipped: isFlipped)
+        let x = (CGFloat(point.column) + 0.5) * squareSize + translation.width
+        let y = (CGFloat(point.row) + 0.5) * squareSize + translation.height
+
+        guard x >= 0, x < squareSize * 8, y >= 0, y < squareSize * 8 else {
+            return nil
+        }
+
+        return BoardLayout.square(
+            at: BoardPoint(row: Int(y / squareSize), column: Int(x / squareSize)),
+            isFlipped: isFlipped
+        )
     }
 }
 
@@ -53,15 +180,38 @@ private struct BoardSquareView: View {
     let point: BoardPoint
     let isFlipped: Bool
     let piece: Piece?
+    let isSelected: Bool
+    let isLastMoveSquare: Bool
+    let isCheckSquare: Bool
+    let isLegalTarget: Bool
+    let isCaptureTarget: Bool
     let assetManifest: ChessUIAssetManifest?
 
     var body: some View {
         ZStack {
             squareColor
 
+            if isLastMoveSquare {
+                SwiftUI.Color.yellow.opacity(0.34)
+            }
+
+            if isCheckSquare {
+                SwiftUI.Color.red.opacity(0.42)
+            }
+
             if let piece {
                 PieceView(piece: piece, assetManifest: assetManifest)
                     .padding(6)
+            }
+
+            if isLegalTarget {
+                LegalTargetView(isCapture: isCaptureTarget)
+            }
+
+            if isSelected {
+                RoundedRectangle(cornerRadius: 0)
+                    .stroke(SwiftUI.Color.yellow.opacity(0.9), lineWidth: 4)
+                    .padding(2)
             }
 
             CoordinateLabels(point: point, square: square, isFlipped: isFlipped)
@@ -74,6 +224,63 @@ private struct BoardSquareView: View {
             ? SwiftUI.Color(red: 0.93, green: 0.93, blue: 0.82)
             : SwiftUI.Color(red: 0.47, green: 0.60, blue: 0.33)
     }
+}
+
+private struct LegalTargetView: View {
+    let isCapture: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = min(proxy.size.width, proxy.size.height)
+
+            if isCapture {
+                Circle()
+                    .stroke(SwiftUI.Color.black.opacity(0.28), lineWidth: max(3, size * 0.08))
+                    .padding(size * 0.08)
+            } else {
+                Circle()
+                    .fill(SwiftUI.Color.black.opacity(0.28))
+                    .frame(width: size * 0.28, height: size * 0.28)
+                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct PromotionPicker: View {
+    let pendingPromotion: PendingPromotion
+    let assetManifest: ChessUIAssetManifest?
+    let onSelect: (PieceType) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(pendingPromotion.options, id: \.self) { pieceType in
+                Button {
+                    onSelect(pieceType)
+                } label: {
+                    PieceView(
+                        piece: Piece(color: pendingPromotion.color, type: pieceType),
+                        assetManifest: assetManifest
+                    )
+                    .padding(6)
+                    .frame(width: 56, height: 56)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Promote to \(pieceType.rawValue)")
+            }
+        }
+        .padding(8)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .shadow(color: .black.opacity(0.24), radius: 10, x: 0, y: 4)
+    }
+}
+
+private struct ActivePieceDrag: Equatable {
+    let from: Square
+    let piece: Piece
+    var translation: CGSize = .zero
 }
 
 private struct CoordinateLabels: View {

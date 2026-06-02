@@ -13,7 +13,7 @@ public struct RootView: View {
 
     public var body: some View {
         VStack(spacing: 16) {
-            BoardView(position: viewModel.position, isFlipped: viewModel.isBoardFlipped)
+            BoardView(viewModel: viewModel)
                 .frame(width: 640, height: 640)
 
             Button("Flip Board") {
