@@ -424,12 +424,18 @@ private struct GameOverModal: View {
 }
 
 private struct AboutPanel: View {
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sectionGap) {
             HStack {
                 Text("About ChessGame")
                     .font(.system(size: Theme.Typography.titleSize, weight: .semibold))
                 Spacer(minLength: 0)
+                Button("Done") {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
             }
 
             Divider()
