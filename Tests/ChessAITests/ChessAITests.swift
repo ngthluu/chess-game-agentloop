@@ -131,6 +131,33 @@ final class ChessAITests: XCTestCase {
             "go movetime 2000",
         ])
     }
+
+    func testBinaryDiscoveryFindsExecutableInBundleEngineResourceDirectory() throws {
+        let fileManager = FileManager.default
+        let bundleURL = fileManager.temporaryDirectory
+            .appendingPathComponent("ChessAITests-\(UUID().uuidString)")
+            .appendingPathExtension("bundle")
+        defer { try? fileManager.removeItem(at: bundleURL) }
+
+        let resourcesURL = bundleURL
+            .appendingPathComponent("Contents", isDirectory: true)
+            .appendingPathComponent("Resources", isDirectory: true)
+        let engineURL = resourcesURL.appendingPathComponent("Engine", isDirectory: true)
+        try fileManager.createDirectory(at: engineURL, withIntermediateDirectories: true)
+
+        let stockfishURL = engineURL.appendingPathComponent("stockfish")
+        try "#!/usr/bin/env bash\nexit 0\n".write(to: stockfishURL, atomically: true, encoding: .utf8)
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stockfishURL.path)
+
+        let bundle = try XCTUnwrap(Bundle(url: bundleURL))
+        let discovered = UCIEngineBinaryDiscovery.findExecutable(
+            named: ["stockfish"],
+            environment: ["PATH": ""],
+            bundles: [bundle]
+        )
+
+        XCTAssertEqual(discovered?.standardizedFileURL, stockfishURL.standardizedFileURL)
+    }
 }
 
 private actor ScriptedUCITransport: UCIEngineTransport {
