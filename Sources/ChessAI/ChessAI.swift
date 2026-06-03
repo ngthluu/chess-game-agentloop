@@ -524,6 +524,8 @@ public final class ProcessUCITransport: UCIEngineTransport, @unchecked Sendable 
 }
 
 public enum UCIEngineBinaryDiscovery {
+    private static let bundledStockfishResourcePath = "Engine/stockfish"
+
     public static func findExecutable(
         named binaryNames: [String] = ["stockfish", "Stockfish"],
         fileManager: FileManager = .default,
@@ -548,10 +550,15 @@ public enum UCIEngineBinaryDiscovery {
     private static func bundleResourceDirectories(from bundles: [Bundle]) -> [URL] {
         var directories: [URL] = []
         var seen = Set<URL>()
+        let manifestParentDirectory = URL(fileURLWithPath: bundledStockfishResourcePath)
+            .deletingLastPathComponent()
+            .relativePath
 
         for bundle in bundles {
             let candidates = [
                 bundle.resourceURL,
+                bundle.resourceURL?.appendingPathComponent(manifestParentDirectory, isDirectory: true),
+                bundle.url(forResource: "Engine", withExtension: nil),
                 bundle.url(forResource: "Engines", withExtension: nil),
                 bundle.url(forResource: "Stockfish", withExtension: nil),
             ].compactMap { $0 }
@@ -595,7 +602,7 @@ public enum UCIEngineBinaryDiscovery {
             }
         }
 
-        let subdirectories = ["bin", "engine", "engines", "Stockfish", "stockfish"]
+        let subdirectories = ["bin", "Engine", "engine", "engines", "Stockfish", "stockfish"]
         for subdirectory in subdirectories {
             for name in binaryNames {
                 let candidate = directory
