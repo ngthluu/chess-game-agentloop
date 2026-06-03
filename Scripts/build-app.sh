@@ -103,10 +103,8 @@ ChessGame.app packaging plan:
           ChessGame.entitlements
           LICENSES/
           stockfish
-          engine/stockfish
-          Engine/stockfish
-          *.bundle
-      ChessGame_ChessUI.bundle
+          *.bundle (with redundant stockfish stripped)
+      ChessGame_ChessUI.bundle (with redundant stockfish stripped)
 
 Runtime resolution:
   SwiftPM .module assets: $APP_NAME/ChessGame_ChessUI.bundle
@@ -114,14 +112,15 @@ Runtime resolution:
   Stockfish source: $stockfish_source
   Stockfish discovery targets:
     $APP_NAME/Contents/Resources/stockfish
-    $APP_NAME/Contents/Resources/engine/stockfish
-    $APP_NAME/Contents/Resources/Engine/stockfish
+  SwiftPM resource-bundle copies:
+    copied to $APP_NAME/ and $APP_NAME/Contents/Resources/
+    redundant stockfish and stockfish.source.sha256 stripped from each copy
 EOF
 
   if [[ -x "$stockfish_source" ]]; then
     echo "  Stockfish input: present and executable"
   elif [[ -f "$stockfish_source" ]]; then
-    echo "  Stockfish input: present; build-app.sh will chmod the bundled copies"
+    echo "  Stockfish input: present; build-app.sh will chmod the bundled copy"
   else
     echo "  Stockfish input: missing; run 'bash Scripts/fetch-assets.sh' before a full build"
   fi
@@ -260,6 +259,8 @@ copy_resource_bundles() {
     rm -rf "$APP_BUNDLE/$name" "$RESOURCES_DIR/$name"
     cp -R "$bundle" "$APP_BUNDLE/$name"
     cp -R "$bundle" "$RESOURCES_DIR/$name"
+    rm -f "$APP_BUNDLE/$name/stockfish" "$APP_BUNDLE/$name/stockfish.source.sha256"
+    rm -f "$RESOURCES_DIR/$name/stockfish" "$RESOURCES_DIR/$name/stockfish.source.sha256"
     bundle_count=$((bundle_count + 1))
   done < <(find "$bin_dir" -maxdepth 1 -type d -name '*.bundle' -print0)
 
@@ -279,10 +280,7 @@ copy_stockfish() {
     exit 1
   fi
 
-  mkdir -p "$RESOURCES_DIR/engine" "$RESOURCES_DIR/Engine"
   install -m 755 "$stockfish_source" "$RESOURCES_DIR/stockfish"
-  install -m 755 "$stockfish_source" "$RESOURCES_DIR/engine/stockfish"
-  install -m 755 "$stockfish_source" "$RESOURCES_DIR/Engine/stockfish"
 }
 
 validate_stockfish() {
