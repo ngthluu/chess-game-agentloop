@@ -419,12 +419,7 @@ private struct PieceView: View {
         if let url = assetManifest?.pieceURL(for: piece) {
             AssetPieceView(url: url, accessibilityName: piece.accessibilityName)
         } else {
-            Text(piece.unicodeSymbol)
-                .font(.system(size: 48, weight: .regular))
-                .minimumScaleFactor(0.2)
-                .lineLimit(1)
-                .foregroundStyle(piece.color == .white ? .white : .black)
-                .shadow(color: .black.opacity(piece.color == .white ? 0.35 : 0), radius: 1, x: 0, y: 1)
+            SwiftUI.Color.clear
                 .accessibilityLabel(piece.accessibilityName)
         }
     }
@@ -514,35 +509,6 @@ private struct AssetPieceView: View {
 #endif
 
 private extension Piece {
-    var unicodeSymbol: String {
-        switch (color, type) {
-        case (.white, .king):
-            "♔"
-        case (.white, .queen):
-            "♕"
-        case (.white, .rook):
-            "♖"
-        case (.white, .bishop):
-            "♗"
-        case (.white, .knight):
-            "♘"
-        case (.white, .pawn):
-            "♙"
-        case (.black, .king):
-            "♚"
-        case (.black, .queen):
-            "♛"
-        case (.black, .rook):
-            "♜"
-        case (.black, .bishop):
-            "♝"
-        case (.black, .knight):
-            "♞"
-        case (.black, .pawn):
-            "♟"
-        }
-    }
-
     var accessibilityName: String {
         "\(color.rawValue) \(type.rawValue)"
     }

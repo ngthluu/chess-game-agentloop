@@ -54,10 +54,10 @@ public struct ChessUIAssetManifest: Decodable, Sendable {
     public func pieceURL(for piece: Piece, bundle: Bundle) -> URL? {
         let fileName = Self.pieceFileName(for: piece)
         guard pieces.files.contains(fileName) else { return nil }
-        return bundle.url(
-            forResource: fileName.deletingPathExtension,
-            withExtension: fileName.pathExtension,
-            subdirectory: pieces.basePath
+        return resourceURL(
+            fileName: fileName,
+            subdirectory: pieces.basePath,
+            bundle: bundle
         )
     }
 
@@ -86,10 +86,10 @@ public struct ChessUIAssetManifest: Decodable, Sendable {
             fileName = gameEnd
         }
 
-        return bundle.url(
-            forResource: fileName.deletingPathExtension,
-            withExtension: fileName.pathExtension,
-            subdirectory: sounds.basePath
+        return resourceURL(
+            fileName: fileName,
+            subdirectory: sounds.basePath,
+            bundle: bundle
         )
     }
 
@@ -134,6 +134,20 @@ public struct ChessUIAssetManifest: Decodable, Sendable {
     private static func pieceFileName(for piece: Piece) -> String {
         let colorPrefix = piece.color == .white ? "w" : "b"
         return colorPrefix + piece.type.assetSymbol + ".svg"
+    }
+
+    private func resourceURL(fileName: String, subdirectory: String, bundle: Bundle) -> URL? {
+        let resourceName = fileName.deletingPathExtension
+        let resourceExtension = fileName.pathExtension
+
+        return bundle.url(
+            forResource: resourceName,
+            withExtension: resourceExtension,
+            subdirectory: subdirectory
+        ) ?? bundle.url(
+            forResource: resourceName,
+            withExtension: resourceExtension
+        )
     }
 }
 
