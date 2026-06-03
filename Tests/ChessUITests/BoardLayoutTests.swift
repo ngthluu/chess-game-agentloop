@@ -26,4 +26,11 @@ final class BoardLayoutTests: XCTestCase {
         XCTAssertEqual(BoardLayout.fileLabel(forColumn: 0, isFlipped: true), "h")
         XCTAssertEqual(BoardLayout.fileLabel(forColumn: 7, isFlipped: true), "a")
     }
+
+    func testCornerSquareColorsMatchChessBoardOrientation() {
+        XCTAssertTrue(BoardLayout.isLightSquare(Square(algebraic: "h1")!))
+        XCTAssertFalse(BoardLayout.isLightSquare(Square(algebraic: "a1")!))
+        XCTAssertTrue(BoardLayout.isLightSquare(Square(algebraic: "a8")!))
+        XCTAssertFalse(BoardLayout.isLightSquare(Square(algebraic: "h8")!))
+    }
 }

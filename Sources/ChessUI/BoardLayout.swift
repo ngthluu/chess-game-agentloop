@@ -42,6 +42,6 @@ public enum BoardLayout {
     }
 
     public static func isLightSquare(_ square: Square) -> Bool {
-        (square.file + square.rank) % 2 == 1
+        (square.file + square.rank) % 2 == 0
     }
 }
