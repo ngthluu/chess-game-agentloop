@@ -345,6 +345,8 @@ private struct ControlsPanel: View {
 }
 
 private struct EvalBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let whiteShare: Double
 
     var body: some View {
@@ -361,6 +363,7 @@ private struct EvalBar: View {
                     .fill(Theme.Palette.lightPiece.swiftUIColor)
                     .frame(height: whiteHeight)
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: Theme.Animation.pieceMoveDuration), value: whiteShare)
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(.black.opacity(0.18), lineWidth: 1))
         }
